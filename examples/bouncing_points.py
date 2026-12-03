@@ -4,7 +4,14 @@ import argparse
 
 import numpy as np
 
-from animengine import OrthographicCamera, Points, Scene, preview, render_video
+from animengine import (
+    OrthographicCamera,
+    Points,
+    RectangularWalls,
+    Scene,
+    preview,
+    render_video,
+)
 from animengine.physics import (
     FixedStepper,
     ParticleSimulation,
@@ -14,7 +21,7 @@ from animengine.physics import (
     velocity_verlet,
 )
 
-SIZE = (1280, 720)
+SIZE = (720, 720)
 VIEW_HEIGHT = 2.0
 VIEW_WIDTH = VIEW_HEIGHT * SIZE[0] / SIZE[1]
 FPS = 60
@@ -32,7 +39,8 @@ def build_animation(
         raise ValueError("speed must be finite and non-negative")
     rng = np.random.default_rng(seed)
     half_extent = np.array([VIEW_WIDTH, VIEW_HEIGHT]) / 2.0
-    positions = rng.uniform(-half_extent, half_extent, size=(count, 2))
+    boundary = RectangularBoundary(-half_extent * 0.9, half_extent * 0.9)
+    positions = rng.uniform(boundary.lower, boundary.upper, size=(count, 2))
     angles = rng.uniform(0.0, 2.0 * np.pi, size=count)
     velocities = speed * np.column_stack((np.cos(angles), np.sin(angles)))
 
@@ -40,11 +48,14 @@ def build_animation(
     simulation = ParticleSimulation(
         state,
         integrator=INTEGRATORS[integrator],
-        boundary=RectangularBoundary(-half_extent, half_extent),
+        boundary=boundary,
     )
     stepper = FixedStepper(simulation.step, PHYSICS_DT)
     camera = OrthographicCamera(width=VIEW_WIDTH, height=VIEW_HEIGHT)
-    scene = Scene(size=SIZE, camera=camera)
+    scene = Scene(size=SIZE, camera=camera, background="#0D213B")
+    scene.add(RectangularWalls(
+        boundary.lower, boundary.upper, -half_extent, half_extent, color="#52677C",
+    ))
     points = Points(state.positions, color="#ffffff", size=5.0)
     scene.add(points)
     return scene, points, simulation, stepper
@@ -69,7 +80,7 @@ def main() -> None:
         stepper.advance(dt)
         points.set_points(simulation.state.positions)
 
-    if args.preview:
+    if True:
         preview(scene, update, title="Bouncing points")
     else:
         render_video(

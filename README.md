@@ -94,6 +94,21 @@ this is an approximation, not an impact-time solver. Reduce the timestep near wa
 acceleration callback must also accept the unconstrained endpoint outside the rectangle. The
 simulation recomputes acceleration at the reflected position for the next step.
 
+To display the region outside a boundary, add a `RectangularWalls` node using the boundary's
+corners and the outer corners of the visible area:
+
+```python
+from animengine import RectangularWalls
+
+boundary = simulation.boundary
+scene.add(RectangularWalls(
+    boundary.lower, boundary.upper, (-2.0, -1.5), (2.0, 1.5), color="#52677c",
+))
+```
+
+These are local XY coordinates, and the node supports the usual transforms. The geometry is
+fixed at construction; changing the physics boundary or camera view does not update it.
+
 Pass an `on_collision(event)` callback to `ParticleSimulation` to receive `WallCollision`
 events. Each event contains simulation time in seconds, particle index, world-space impact
 position, axis, `"lower"` or `"upper"` side, and normal impact speed. Events are ordered by
@@ -117,8 +132,9 @@ python examples/bouncing_points.py --preview --seed 3156 --integrator verlet
 python examples/bouncing_points.py --integrator euler --out output/bouncing_points.mp4
 ```
 
-Its camera and simulation rectangle share fixed world-space bounds; the camera letterboxes when
-the window aspect ratio differs. No collisions between particles are calculated.
+Its simulation rectangle is smaller than the fixed camera view, with the outside area drawn as
+walls. The camera letterboxes when the window aspect ratio differs. No collisions between
+particles are calculated.
 
 ## Examples
 

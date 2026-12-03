@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from animengine import Cube, Lines, Node, PerspectiveCamera, Points, Scene
+from animengine import Cube, Lines, Node, PerspectiveCamera, Points, RectangularWalls, Scene
 from animengine.linalg import Frame
 from animengine.render import to_rgba
 
@@ -102,6 +102,60 @@ def test_scale_accepts_scalar_and_vector():
 
 def test_cubes_share_one_mesh():
     assert Cube().mesh is Cube().mesh
+
+
+def test_rectangular_walls_follow_inner_and_outer_bounds():
+    walls = RectangularWalls((-0.5, -0.25), (1.0, 0.75), (-2.0, -1.0), (2.0, 1.0),
+                             position=(1, 2, 0))
+    assert walls.mesh is not None
+    rectangles = walls.mesh.positions.reshape(4, 6, 2)
+    bounds = [(vertices.min(axis=0), vertices.max(axis=0)) for vertices in rectangles]
+    for (lower, upper), (expected_lower, expected_upper) in zip(
+        bounds,
+        [
+            ((-2.0, -1.0), (2.0, -0.25)),
+            ((-2.0, 0.75), (2.0, 1.0)),
+            ((-2.0, -0.25), (-0.5, 0.75)),
+            ((1.0, -0.25), (2.0, 0.75)),
+        ],
+        strict=True,
+    ):
+        np.testing.assert_allclose(lower, expected_lower)
+        np.testing.assert_allclose(upper, expected_upper)
+    (item,) = list(walls.draw_items())
+    np.testing.assert_allclose(item.model[:3, 3], [1, 2, 0])
+
+
+@pytest.mark.parametrize(
+    ("lower", "upper", "wall_area"),
+    [
+        ((-3.0, -2.0), (3.0, 2.0), 0.0),
+        ((3.0, -0.25), (4.0, 0.25), 8.0),
+        ((-1.0, -0.5), (3.0, 0.5), 5.0),
+    ],
+)
+def test_rectangular_walls_are_clipped_to_outer_bounds(lower, upper, wall_area):
+    walls = RectangularWalls(lower, upper, (-2.0, -1.0), (2.0, 1.0))
+    assert walls.mesh is not None
+    triangles = walls.mesh.positions.reshape(-1, 3, 2)
+    a = triangles[:, 1] - triangles[:, 0]
+    b = triangles[:, 2] - triangles[:, 0]
+    area = np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2
+    assert area == pytest.approx(wall_area)
+
+
+@pytest.mark.parametrize(
+    ("lower", "upper", "outer_lower", "outer_upper"),
+    [
+        ((0, 0), (0, 1), (-2, -1), (2, 1)),
+        ((0, 0), (1, 1), (2, 0), (1, 1)),
+        ((0, np.nan), (1, 1), (-2, -1), (2, 1)),
+        ((0, 0, 0), (1, 1, 1), (-2, -1, 0), (2, 1, 0)),
+    ],
+)
+def test_rectangular_walls_reject_invalid_bounds(lower, upper, outer_lower, outer_upper):
+    with pytest.raises(ValueError):
+        RectangularWalls(lower, upper, outer_lower, outer_upper)
 
 
 def test_set_points_bumps_only_the_positions_version():

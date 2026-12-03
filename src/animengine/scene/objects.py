@@ -37,6 +37,35 @@ class Grid(Node):
         super().__init__(primitives.make_grid(size, step), Material(color=color), **kwargs)
 
 
+class RectangularWalls(Node):
+    """Filled XY area inside outer bounds and outside an inner rectangle, in local coordinates."""
+
+    def __init__(self, lower, upper, outer_lower, outer_upper, color="#ffffff",
+                 **kwargs) -> None:
+        bounds = np.asarray((lower, upper, outer_lower, outer_upper), dtype=np.float64)
+        if bounds.shape != (4, 2) or not np.all(np.isfinite(bounds)):
+            raise ValueError("rectangle corners must be finite 2D coordinates")
+        lower, upper, outer_lower, outer_upper = bounds
+        if np.any(upper <= lower) or np.any(outer_upper <= outer_lower):
+            raise ValueError("each rectangle's upper corner must exceed its lower corner")
+
+        lower = np.clip(lower, outer_lower, outer_upper)
+        upper = np.clip(upper, outer_lower, outer_upper)
+        rectangles = (
+            (outer_lower[0], outer_lower[1], outer_upper[0], lower[1]),
+            (outer_lower[0], upper[1], outer_upper[0], outer_upper[1]),
+            (outer_lower[0], lower[1], lower[0], upper[1]),
+            (upper[0], lower[1], outer_upper[0], upper[1]),
+        )
+        vertices = []
+        for left, bottom, right, top in rectangles:
+            vertices.extend([
+                (left, bottom), (right, bottom), (right, top),
+                (left, bottom), (right, top), (left, top),
+            ])
+        super().__init__(Mesh(np.array(vertices)), Material(color=color), **kwargs)
+
+
 class Lines(Node):
     """Line segments (consecutive point pairs), or a connected strip with `strip=True`."""
 

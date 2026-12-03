@@ -11,7 +11,7 @@ class Scene:
         size: tuple[int, int] = (1280, 720),
         background="#000000",
         camera: Camera | None = None,
-        bar_color=None,
+        bar_color="#000000",
     ) -> None:
         self.size = size
         self.background = background

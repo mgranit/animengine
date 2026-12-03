@@ -5,6 +5,17 @@ from examples.bouncing_points import PHYSICS_DT, VIEW_HEIGHT, VIEW_WIDTH, build_
 from animengine import OrthographicCamera, render_frame
 
 
+@pytest.mark.gl
+@pytest.mark.usefixtures("require_gl")
+def test_boundary_walls_render_outside_particle_area():
+    scene, _, _, _ = build_animation(count=0)
+    scene.size = (160, 90)
+    image = render_frame(scene, samples=0)
+    for row, col in [(2, 80), (87, 80), (45, 2), (45, 157), (2, 2)]:
+        np.testing.assert_array_equal(image[row, col], [82, 103, 124])
+    np.testing.assert_array_equal(image[45, 80], [13, 33, 59])
+
+
 def test_seeded_example_and_fixed_step_preview_match_offline():
     scene, points, offline, offline_stepper = build_animation(count=50, seed=42)
     _, _, preview, preview_stepper = build_animation(count=50, seed=42)
