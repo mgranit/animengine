@@ -12,3 +12,14 @@ class WallCollision:
     axis: Literal[0, 1]
     side: Literal["lower", "upper"]
     speed: float
+
+
+@dataclass(frozen=True)
+class CircularWallCollision:
+    """A circular-wall impact; normal points outward and speed is normal to the wall."""
+
+    time: float
+    particle: int
+    position: tuple[float, float]
+    normal: tuple[float, float]
+    speed: float

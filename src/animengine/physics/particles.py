@@ -1,10 +1,11 @@
 from collections.abc import Callable
+from typing import overload
 
 import numpy as np
 from numpy.typing import NDArray
 
-from .boundaries import RectangularBoundary
-from .events import WallCollision
+from .boundaries import CircularBoundary, RectangularBoundary
+from .events import CircularWallCollision, WallCollision
 from .integrators import Integrator, velocity_verlet
 
 ParticleArray = NDArray[np.float64]
@@ -42,9 +43,10 @@ class ParticleSimulation:
     """Advance a particle state with position-dependent acceleration and optional walls.
 
     The acceleration callback receives positions and returns an (N, 2) array. It may be
-    evaluated outside the walls when a numerical step crosses one; see RectangularBoundary.
+    evaluated outside the walls when a numerical step crosses one.
     """
 
+    @overload
     def __init__(
         self,
         state: ParticleState,
@@ -53,6 +55,27 @@ class ParticleSimulation:
         integrator: Integrator = velocity_verlet,
         boundary: RectangularBoundary | None = None,
         on_collision: Callable[[WallCollision], None] | None = None,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        state: ParticleState,
+        *,
+        acceleration: Acceleration = zero_acceleration,
+        integrator: Integrator = velocity_verlet,
+        boundary: CircularBoundary,
+        on_collision: Callable[[CircularWallCollision], None] | None = None,
+    ) -> None: ...
+
+    def __init__(
+        self,
+        state: ParticleState,
+        *,
+        acceleration: Acceleration = zero_acceleration,
+        integrator: Integrator = velocity_verlet,
+        boundary: RectangularBoundary | CircularBoundary | None = None,
+        on_collision: Callable[..., None] | None = None,
     ) -> None:
         if not callable(acceleration) or not callable(integrator):
             raise TypeError("acceleration and integrator must be callable")
@@ -96,11 +119,14 @@ class ParticleSimulation:
         new_accelerations = _particle_array(
             "integrated accelerations", new_accelerations, positions.shape
         )
-        collisions = []
+        collisions: list[WallCollision] | list[CircularWallCollision] = []
         if self.boundary is not None:
-            if self.on_collision is not None:
-                collisions = self.boundary.collisions(positions, new_positions, dt, self.time)
-            new_positions, new_velocities = self.boundary.resolve(new_positions, new_velocities)
+            new_positions, new_velocities, collisions = self.boundary.resolve_step(
+                positions, new_positions, new_velocities, dt, self.time,
+                self.on_collision is not None,
+            )
+            new_positions = _particle_array("resolved positions", new_positions, positions.shape)
+            new_velocities = _particle_array("resolved velocities", new_velocities, positions.shape)
             new_accelerations = self._acceleration_at(new_positions)
 
         self.state.positions[:] = new_positions

@@ -1,7 +1,16 @@
 import numpy as np
 import pytest
 
-from animengine import Cube, Lines, Node, PerspectiveCamera, Points, RectangularWalls, Scene
+from animengine import (
+    CircularWalls,
+    Cube,
+    Lines,
+    Node,
+    PerspectiveCamera,
+    Points,
+    RectangularWalls,
+    Scene,
+)
 from animengine.linalg import Frame
 from animengine.render import to_rgba
 
@@ -156,6 +165,50 @@ def test_rectangular_walls_are_clipped_to_outer_bounds(lower, upper, wall_area):
 def test_rectangular_walls_reject_invalid_bounds(lower, upper, outer_lower, outer_upper):
     with pytest.raises(ValueError):
         RectangularWalls(lower, upper, outer_lower, outer_upper)
+
+
+def test_circular_walls_geometry_is_clipped_and_uses_node_transform():
+    walls = CircularWalls(0.5, (-1, -1), (1, 1), center=(0.2, 0.1),
+                          segments=64, position=(1, 2, 0))
+    assert walls.mesh is not None
+    vertices = walls.mesh.positions
+    assert np.all(vertices >= -1.000001)
+    assert np.all(vertices <= 1.000001)
+    assert np.all(np.linalg.norm(vertices - [0.2, 0.1], axis=1) >= 0.5 * np.cos(np.pi / 64) - 1e-6)
+    (item,) = list(walls.draw_items())
+    np.testing.assert_allclose(item.model[:3, 3], [1, 2, 0])
+
+
+@pytest.mark.parametrize(("radius", "center", "expected_area"), [
+    (0.25, (4, 0), 4.0),
+    (3.0, (0, 0), 0.0),
+])
+def test_circular_walls_cover_or_exclude_outer_rectangle(radius, center, expected_area):
+    walls = CircularWalls(radius, (-1, -1), (1, 1), center=center)
+    assert walls.mesh is not None
+    triangles = walls.mesh.positions.reshape(-1, 3, 2)
+    a = triangles[:, 1] - triangles[:, 0]
+    b = triangles[:, 2] - triangles[:, 0]
+    area = np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2
+    assert area == pytest.approx(expected_area, abs=1e-5)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"radius": 0},
+        {"radius": np.inf},
+        {"center": (np.nan, 0)},
+        {"outer_upper": (-2, 1)},
+        {"segments": 2},
+        {"segments": 3.5},
+    ],
+)
+def test_circular_walls_reject_invalid_geometry(kwargs):
+    args = {"radius": 1, "outer_lower": (-1, -1), "outer_upper": (1, 1)}
+    args.update(kwargs)
+    with pytest.raises(ValueError):
+        CircularWalls(**args)
 
 
 def test_set_points_bumps_only_the_positions_version():

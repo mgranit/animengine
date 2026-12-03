@@ -2,15 +2,66 @@ import numpy as np
 import pytest
 
 from animengine.physics import (
+    CircularBoundary,
+    CircularWallCollision,
     FixedStepper,
     ParticleSimulation,
     ParticleState,
     RectangularBoundary,
+    WallCollision,
     forward_euler,
     velocity_verlet,
 )
 
 INTEGRATORS = (forward_euler, velocity_verlet)
+
+
+@pytest.mark.parametrize(
+    ("boundary", "event_type"),
+    [(RectangularBoundary((-1, -1), (1, 1)), WallCollision),
+     (CircularBoundary(1), CircularWallCollision)],
+)
+@pytest.mark.parametrize("collect_collisions", [False, True])
+def test_boundary_resolve_step_interface(boundary, event_type, collect_collisions):
+    positions = np.array([[0.0, 0.0]])
+    endpoints = np.array([[1.5, 0.0]])
+    velocities = np.array([[1.5, 0.0]])
+    resolved, reflected, events = boundary.resolve_step(
+        positions, endpoints, velocities, 1.0, 2.0, collect_collisions,
+    )
+    np.testing.assert_allclose(resolved, [[0.5, 0]])
+    np.testing.assert_allclose(reflected, [[-1.5, 0]])
+    np.testing.assert_array_equal(positions, [[0, 0]])
+    np.testing.assert_array_equal(endpoints, [[1.5, 0]])
+    np.testing.assert_array_equal(velocities, [[1.5, 0]])
+    if collect_collisions:
+        assert len(events) == 1
+        assert isinstance(events[0], event_type)
+        assert events[0].time == pytest.approx(2 + 2 / 3)
+    else:
+        assert events == []
+
+
+@pytest.mark.parametrize("boundary", [RectangularBoundary((-1, -1), (1, 1)), CircularBoundary(1)])
+def test_boundary_resolve_step_rejects_invalid_time_and_shapes(boundary):
+    positions = np.array([[0.0, 0.0]])
+    with pytest.raises(ValueError, match="dt"):
+        boundary.resolve_step(positions, positions, positions, 0.0, 0.0)
+    with pytest.raises(ValueError, match="match"):
+        boundary.resolve_step(positions, np.empty((0, 2)), positions, 1.0, 0.0)
+
+
+def test_simulation_calls_boundary_resolve_step():
+    class CustomBoundary(RectangularBoundary):
+        def resolve_step(
+            self, positions, endpoints, velocities, dt, start_time, collect_collisions=False,
+        ):
+            return endpoints + [0, 0.25], velocities, []
+
+    state = ParticleState([[0, 0]], [[1, 0]])
+    simulation = ParticleSimulation(state, boundary=CustomBoundary((-1, -1), (1, 1)))
+    simulation.step(0.25)
+    np.testing.assert_allclose(state.positions, [[0.25, 0.25]])
 
 
 @pytest.mark.parametrize("integrator", INTEGRATORS)
@@ -159,6 +210,113 @@ def test_collision_event_times_match_subdivided_free_motion():
         assert (whole.axis, whole.side, whole.speed) == pytest.approx(
             (subdivided.axis, subdivided.side, subdivided.speed)
         )
+
+
+@pytest.mark.parametrize("integrator", INTEGRATORS)
+def test_circular_oblique_impact_reflects_and_preserves_remaining_motion(integrator):
+    events = []
+    state = ParticleState([[2, 0.5]], [[1, 0]])
+    simulation = ParticleSimulation(
+        state, integrator=integrator, boundary=CircularBoundary(1, center=(2, 0)),
+        on_collision=events.append,
+    )
+    simulation.step(1)
+    hit_x = np.sqrt(0.75)
+    reflected = np.array([-0.5, -hit_x])
+    np.testing.assert_allclose(state.positions[0], [2 + hit_x, 0.5] + reflected * (1 - hit_x))
+    np.testing.assert_allclose(state.velocities[0], reflected)
+    assert len(events) == 1
+    event = events[0]
+    assert isinstance(event, CircularWallCollision)
+    assert event.time == pytest.approx(hit_x)
+    assert event.position == pytest.approx((2 + hit_x, 0.5))
+    assert event.normal == pytest.approx((hit_x, 0.5))
+    assert event.speed == pytest.approx(hit_x)
+
+
+@pytest.mark.parametrize("integrator", INTEGRATORS)
+def test_circular_multiple_impacts_match_subdivided_steps(integrator):
+    events = [[], []]
+    states = [ParticleState([[0.2, 0.3]], [[2.3, -1.7]]) for _ in range(2)]
+    simulations = [
+        ParticleSimulation(
+            state, integrator=integrator, boundary=CircularBoundary(1),
+            on_collision=event_list.append,
+        )
+        for state, event_list in zip(states, events, strict=True)
+    ]
+    simulations[0].step(3)
+    for _ in range(300):
+        simulations[1].step(0.01)
+    np.testing.assert_allclose(states[0].positions, states[1].positions, atol=1e-12)
+    np.testing.assert_allclose(states[0].velocities, states[1].velocities, atol=1e-12)
+    assert len(events[0]) > 1
+    assert len(events[0]) == len(events[1])
+    for whole, subdivided in zip(*events, strict=True):
+        assert whole.time == pytest.approx(subdivided.time, abs=1e-12)
+        assert whole.position == pytest.approx(subdivided.position, abs=1e-12)
+        assert whole.normal == pytest.approx(subdivided.normal, abs=1e-12)
+
+
+def test_circular_exact_wall_hits_and_outward_wall_start():
+    events = []
+    state = ParticleState([[0, 0]], [[1, 0]])
+    simulation = ParticleSimulation(state, boundary=CircularBoundary(1),
+                                    on_collision=events.append)
+    simulation.step(1)
+    simulation.step(0.25)
+    np.testing.assert_allclose(state.positions, [[0.75, 0]])
+    np.testing.assert_allclose(state.velocities, [[-1, 0]])
+    assert [event.time for event in events] == pytest.approx([1])
+
+    events.clear()
+    outward = ParticleSimulation(ParticleState([[1, 0]], [[1, 0]]),
+                                 boundary=CircularBoundary(1), on_collision=events.append)
+    outward.step(0.25)
+    assert events[0].time == 0
+    np.testing.assert_allclose(outward.state.positions, [[0.75, 0]])
+
+
+def test_circular_collision_events_are_ordered_across_particles():
+    events = []
+    simulation = ParticleSimulation(
+        ParticleState([[0, 0], [0, 0]], [[1, 0], [0, 2]]),
+        boundary=CircularBoundary(1), on_collision=events.append,
+    )
+    simulation.step(1)
+    assert [event.time for event in events] == pytest.approx([0.5, 1])
+    assert [event.particle for event in events] == [1, 0]
+
+
+def test_circular_boundary_validates_and_supports_empty_state():
+    for radius in (0, -1, np.inf, np.nan):
+        with pytest.raises(ValueError):
+            CircularBoundary(radius)
+    with pytest.raises(ValueError):
+        CircularBoundary(1, center=(0, np.nan))
+    with pytest.raises(ValueError, match="inside"):
+        ParticleSimulation(ParticleState([[1.1, 0]], [[0, 0]]), boundary=CircularBoundary(1))
+    empty = ParticleState(np.empty((0, 2)), np.empty((0, 2)))
+    ParticleSimulation(empty, boundary=CircularBoundary(1)).step(1)
+    assert empty.positions.shape == (0, 2)
+
+
+def test_circular_tangent_wall_start_fails_without_mutating_state():
+    state = ParticleState([[1, 0]], [[0, 1]])
+    simulation = ParticleSimulation(state, boundary=CircularBoundary(1))
+    with pytest.raises(ValueError, match="tangential"):
+        simulation.step(1)
+    np.testing.assert_array_equal(state.positions, [[1, 0]])
+    assert simulation.time == 0
+
+
+def test_circular_boundary_recomputes_acceleration_after_impact():
+    state = ParticleState([[0.9, 0]], [[1, 0]])
+    simulation = ParticleSimulation(state, acceleration=lambda positions: -positions,
+                                    boundary=CircularBoundary(1))
+    simulation.step(0.3)
+    assert state.velocities[0, 0] < 0
+    np.testing.assert_allclose(state.accelerations, -state.positions)
 
 
 def test_particle_state_copies_inputs_and_supports_empty_arrays():

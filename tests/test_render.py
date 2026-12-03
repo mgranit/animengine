@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from animengine import (
+    CircularWalls,
     Cube,
     OrthographicCamera,
     Points,
@@ -47,6 +48,37 @@ def test_cube_is_drawn_at_screen_center():
     scene = Scene(size=(64, 64))
     scene.add(Cube())
     assert np.all(render_frame(scene)[32, 32] == 255)
+
+
+def test_circular_walls_fill_outside_circle_but_not_outside_bounds():
+    scene = Scene(size=(160, 160), camera=OrthographicCamera(width=4, height=4))
+    scene.add(CircularWalls(0.5, (-1, -1), (1, 1), center=(0.2, 0), color="#ffffff"))
+    frame = render_frame(scene, samples=0)
+    assert np.all(frame[80, 88] == [0, 0, 0])
+    for row, col in [(45, 80), (115, 80), (80, 45), (80, 115), (45, 45)]:
+        assert np.all(frame[row, col] == [255, 255, 255])
+    for row, col in [(20, 80), (140, 80), (80, 20), (80, 140)]:
+        assert np.all(frame[row, col] == [0, 0, 0])
+
+
+@pytest.mark.parametrize(("radius", "center"), [
+    (0.8, (0.8, 0.5)),
+    (0.5, (2.0, 0.0)),
+    (3.0, (0.0, 0.0)),
+])
+def test_circular_walls_clip_for_offcenter_and_oversized_circles(radius, center):
+    scene = Scene(size=(160, 160), camera=OrthographicCamera(width=4, height=4))
+    scene.add(CircularWalls(radius, (-1, -1), (1, 1), center=center))
+    frame = render_frame(scene, samples=0)
+    x = (np.arange(160) + 0.5) / 40 - 2
+    y = 2 - (np.arange(160) + 0.5) / 40
+    xx, yy = np.meshgrid(x, y)
+    distance = np.hypot(xx - center[0], yy - center[1])
+    away_from_edges = (np.abs(np.abs(xx) - 1) > 0.03) & (np.abs(np.abs(yy) - 1) > 0.03)
+    away_from_circle = np.abs(distance - radius) > 0.03
+    expected = (np.abs(xx) < 1) & (np.abs(yy) < 1) & (distance > radius)
+    mask = away_from_edges & away_from_circle
+    np.testing.assert_array_equal(frame[:, :, 0][mask] > 0, expected[mask])
 
 
 def test_image_is_top_down():
