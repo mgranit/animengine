@@ -16,6 +16,248 @@ from animengine.physics import (
 INTEGRATORS = (forward_euler, velocity_verlet)
 
 
+def gravity(positions):
+    return np.broadcast_to((0.0, -10.0), positions.shape)
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    [RectangularBoundary((-10, 0), (10, 10)), CircularBoundary(1, center=(0, 1))],
+)
+def test_gravity_resolves_impact_time_and_remaining_flight(boundary):
+    events = []
+    state = ParticleState([[0, 1]], [[0, 0]])
+    simulation = ParticleSimulation(state, acceleration=gravity, boundary=boundary,
+                                    on_collision=events.append)
+    simulation.step(1)
+    hit = np.sqrt(0.2)
+    remaining = 1 - hit
+    assert state.positions[0, 1] == pytest.approx(10 * hit * remaining - 5 * remaining**2,
+                                                  abs=1e-10)
+    assert state.velocities[0, 1] == pytest.approx(10 * hit - 10 * remaining, abs=1e-10)
+    assert len(events) == 1
+    assert events[0].time == pytest.approx(hit, abs=1e-10)
+    assert events[0].speed == pytest.approx(10 * hit, abs=1e-10)
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    [RectangularBoundary((-10, 0), (10, 10)), CircularBoundary(1, center=(0, 1))],
+)
+def test_euler_gravity_impact_approximates_analytical_motion(boundary):
+    events = []
+    state = ParticleState([[0, 1]], [[0, 0]])
+    simulation = ParticleSimulation(state, acceleration=gravity, integrator=forward_euler,
+                                    boundary=boundary, on_collision=events.append)
+    simulation.step(1)
+    hit = np.sqrt(0.2)
+    remaining = 1 - hit
+    assert state.positions[0, 1] == pytest.approx(10 * hit * remaining - 5 * remaining**2,
+                                                  abs=0.03)
+    assert state.velocities[0, 1] == pytest.approx(10 * hit - 10 * remaining, abs=0.05)
+    assert events[0].time == pytest.approx(hit, abs=0.003)
+
+
+@pytest.mark.parametrize(
+    ("boundary", "position"),
+    [(RectangularBoundary((-1, 0), (1, 2)), (0, 0)),
+     (CircularBoundary(1), (0, -1))],
+)
+def test_gravity_holds_resting_particle_on_wall(boundary, position):
+    state = ParticleState([position], [[0, 0]])
+    events = []
+    simulation = ParticleSimulation(state, acceleration=gravity, boundary=boundary,
+                                    on_collision=events.append)
+    simulation.step(1)
+    np.testing.assert_allclose(state.positions, [position], atol=1e-10)
+    np.testing.assert_allclose(state.velocities, [[0, 0]], atol=1e-10)
+    assert events == []
+
+
+@pytest.mark.parametrize(
+    ("boundary", "position"),
+    [(RectangularBoundary((-1, 0), (1, 2)), (0, 1e-11)),
+     (CircularBoundary(1), (0, -1 + 1e-11))],
+)
+def test_nearby_stationary_particle_falls_and_bounces_instead_of_sticking(boundary, position):
+    state = ParticleState([position], [[0, 0]])
+    events = []
+    simulation = ParticleSimulation(state, acceleration=gravity, boundary=boundary,
+                                    on_collision=events.append)
+    simulation.step(2e-6)
+    assert len(events) == 1
+    assert events[0].speed > 0
+    assert state.velocities[0, 1] > 0
+
+
+def test_small_circular_boundary_does_not_treat_interior_as_contact():
+    radius = 1e-16
+    state = ParticleState([[0, -radius / 2]], [[0, 0]])
+    events = []
+    simulation = ParticleSimulation(state, acceleration=gravity, boundary=CircularBoundary(radius),
+                                    on_collision=events.append)
+    simulation.step(4e-9)
+    assert len(events) == 1
+    assert events[0].time == pytest.approx(np.sqrt(radius / 10), rel=1e-8)
+    assert state.velocities[0, 1] > 0
+
+
+def test_gravity_circle_sliding_contact_stays_on_wall_and_conserves_energy():
+    state = ParticleState([[0, -1]], [[2, 0]])
+    simulation = ParticleSimulation(state, acceleration=gravity, boundary=CircularBoundary(1))
+    initial_energy = (
+        0.5 * np.dot(state.velocities[0], state.velocities[0]) + 10 * state.positions[0, 1]
+    )
+    for _ in range(120):
+        simulation.step(1 / 240)
+    assert state.positions[0, 0] > 0.2
+    assert np.linalg.norm(state.positions[0]) == pytest.approx(1, abs=1e-9)
+    assert np.dot(state.positions[0], state.velocities[0]) == pytest.approx(0, abs=1e-9)
+    energy = 0.5 * np.dot(state.velocities[0], state.velocities[0]) + 10 * state.positions[0, 1]
+    assert energy == pytest.approx(initial_energy, abs=1e-3)
+
+
+def test_circle_contact_releases_when_gravity_pulls_inward():
+    states = [ParticleState([[1, 0]], [[0, 1]]) for _ in range(2)]
+    simulations = [
+        ParticleSimulation(state, acceleration=gravity, boundary=CircularBoundary(1))
+        for state in states
+    ]
+    simulations[0].step(0.5)
+    for _ in range(1200):
+        simulations[1].step(0.5 / 1200)
+    assert np.linalg.norm(states[0].positions[0]) < 0.99999
+    np.testing.assert_allclose(states[0].positions, states[1].positions, atol=1e-4)
+    np.testing.assert_allclose(states[0].velocities, states[1].velocities, atol=2e-3)
+
+
+def test_fast_circle_sliding_contact_uses_sufficiently_small_steps():
+    state = ParticleState([[1, 0]], [[0, 100]])
+    simulation = ParticleSimulation(state, acceleration=lambda positions: np.zeros_like(positions),
+                                    boundary=CircularBoundary(1))
+    simulation.step(0.1)
+    np.testing.assert_allclose(state.positions[0], [np.cos(10), np.sin(10)], atol=0.002)
+    assert np.linalg.norm(state.velocities[0]) == pytest.approx(100, abs=0.02)
+
+
+def test_rectangular_particle_slides_along_floor_and_bounces_off_side():
+    state = ParticleState([[0, 0]], [[2, 0]])
+    events = []
+    simulation = ParticleSimulation(
+        state, acceleration=gravity, boundary=RectangularBoundary((-1, 0), (1, 2)),
+        on_collision=events.append,
+    )
+    simulation.step(0.75)
+    np.testing.assert_allclose(state.positions, [[0.5, 0]], atol=1e-10)
+    np.testing.assert_allclose(state.velocities, [[-2, 0]], atol=1e-10)
+    assert len(events) == 1
+    assert events[0].time == pytest.approx(0.5, abs=1e-10)
+    assert events[0].axis == 0
+
+
+def test_acceleration_corner_hit_reflects_both_axes():
+    state = ParticleState([[0, 0]], [[1, 1]])
+    events = []
+    simulation = ParticleSimulation(
+        state, acceleration=lambda positions: np.broadcast_to((2, 2), positions.shape),
+        boundary=RectangularBoundary((-2, -2), (1, 1)), on_collision=events.append,
+    )
+    simulation.step(0.7)
+    assert len(events) == 2
+    hit = (np.sqrt(5) - 1) / 2
+    assert [event.time for event in events] == pytest.approx([hit, hit], abs=1e-10)
+    assert [event.axis for event in events] == [0, 1]
+    np.testing.assert_allclose(state.velocities, [[-(1 + 2 * hit) + 2 * (0.7 - hit)] * 2],
+                               atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    [RectangularBoundary((-1, -1), (1, 1)), CircularBoundary(1)],
+)
+def test_position_dependent_forces_match_smaller_steps_with_impact(boundary):
+    states = [ParticleState([[0, 0.5]], [[2.3, -1]]) for _ in range(2)]
+    events = [[], []]
+
+    def acceleration(positions):
+        return -2 * positions + [0, -3]
+
+    simulations = [
+        ParticleSimulation(state, acceleration=acceleration, boundary=boundary,
+                           on_collision=event_list.append)
+        for state, event_list in zip(states, events, strict=True)
+    ]
+    simulations[0].step(0.7)
+    for _ in range(1400):
+        simulations[1].step(0.0005)
+    assert events[0] and len(events[0]) == len(events[1])
+    np.testing.assert_allclose(states[0].positions, states[1].positions, atol=5e-5)
+    np.testing.assert_allclose(states[0].velocities, states[1].velocities, atol=5e-5)
+    assert [event.time for event in events[0]] == pytest.approx(
+        [event.time for event in events[1]], abs=5e-5
+    )
+
+
+def test_coupled_acceleration_remains_synchronized_at_particle_impacts():
+    states = [ParticleState([[0.7, 0], [-0.5, 0]], [[2, 0], [0.2, 0]])
+              for _ in range(2)]
+
+    def acceleration(positions):
+        return positions[::-1] - positions
+
+    events = [[], []]
+    simulations = [
+        ParticleSimulation(state, acceleration=acceleration,
+                           boundary=RectangularBoundary((-1, -1), (1, 1)),
+                           on_collision=event_list.append)
+        for state, event_list in zip(states, events, strict=True)
+    ]
+    simulations[0].step(0.5)
+    for _ in range(1000):
+        simulations[1].step(0.0005)
+    assert events[0] and len(events[0]) == len(events[1])
+    np.testing.assert_allclose(states[0].positions, states[1].positions, atol=1e-5)
+    np.testing.assert_allclose(states[0].velocities, states[1].velocities, atol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    [RectangularBoundary((-0.5, -0.5), (0.5, 0.5)), CircularBoundary(0.5)],
+)
+def test_acceleration_detects_collision_when_endpoint_returns_inside(boundary):
+    state = ParticleState([[0, 0]], [[1000, 0]])
+    events = []
+
+    def acceleration(positions):
+        return np.broadcast_to((-500000, 0), positions.shape)
+
+    simulation = ParticleSimulation(state, acceleration=acceleration, boundary=boundary,
+                                    on_collision=events.append)
+    simulation.step(0.004)
+    assert events
+    assert events[0].time == pytest.approx((1000 - np.sqrt(500000)) / 500000)
+    boundary.validate_positions(state.positions)
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    [RectangularBoundary((-1, -1), (1, 1)), CircularBoundary(1)],
+)
+def test_acceleration_tangent_touch_does_not_create_spurious_impact(boundary):
+    state = ParticleState([[0, 0]], [[1000, 0]])
+    events = []
+
+    def acceleration(positions):
+        return np.broadcast_to((-500000, 0), positions.shape)
+
+    simulation = ParticleSimulation(state, acceleration=acceleration, boundary=boundary,
+                                    on_collision=events.append)
+    simulation.step(0.004)
+    assert events == []
+    np.testing.assert_allclose(state.positions, [[0, 0]], atol=1e-8)
+    np.testing.assert_allclose(state.velocities, [[-1000, 0]], atol=1e-8)
+
+
 @pytest.mark.parametrize(
     ("boundary", "event_type"),
     [(RectangularBoundary((-1, -1), (1, 1)), WallCollision),

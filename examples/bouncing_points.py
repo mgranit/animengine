@@ -8,6 +8,7 @@ from animengine import (
     OrthographicCamera,
     Points,
     RectangularWalls,
+    CircularWalls,
     Scene,
     preview,
     render_video,
@@ -17,6 +18,7 @@ from animengine.physics import (
     ParticleSimulation,
     ParticleState,
     RectangularBoundary,
+    CircularBoundary,
     forward_euler,
     velocity_verlet,
 )
@@ -39,10 +41,10 @@ def build_animation(
         raise ValueError("speed must be finite and non-negative")
     rng = np.random.default_rng(seed)
     half_extent = np.array([VIEW_WIDTH, VIEW_HEIGHT]) / 2.0
-    boundary = RectangularBoundary(-half_extent * 0.9, half_extent * 0.9)
-    positions = rng.uniform(boundary.lower, boundary.upper, size=(count, 2))
+    boundary = CircularBoundary(0.9)
+    positions = rng.uniform((0, 0), (0, 0), size=(count, 2))
     angles = rng.uniform(0.0, 2.0 * np.pi, size=count)
-    velocities = speed * np.column_stack((np.cos(angles), np.sin(angles)))
+    velocities = rng.uniform(0.0, speed, size=(count, 1)) * np.column_stack((np.cos(angles), np.sin(angles)))
 
     state = ParticleState(positions, velocities)
     simulation = ParticleSimulation(
@@ -53,8 +55,8 @@ def build_animation(
     stepper = FixedStepper(simulation.step, PHYSICS_DT)
     camera = OrthographicCamera(width=VIEW_WIDTH, height=VIEW_HEIGHT)
     scene = Scene(size=SIZE, camera=camera, background="#0D213B")
-    scene.add(RectangularWalls(
-        boundary.lower, boundary.upper, -half_extent, half_extent, color="#52677C",
+    scene.add(CircularWalls(
+        boundary.radius, -half_extent, half_extent, center=boundary.center, color="#52677c",
     ))
     points = Points(state.positions, color="#ffffff", size=5.0)
     scene.add(points)
